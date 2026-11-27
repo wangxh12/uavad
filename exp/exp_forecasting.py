@@ -1,20 +1,15 @@
-import json
 import os
 import time
 from contextlib import nullcontext
 
-from matplotlib import pyplot as plt
 import numpy as np
-import pandas as pd
 import torch
 import torch.nn as nn
-from sklearn.metrics import accuracy_score, precision_recall_fscore_support
 
 from data_provider.data_factory import data_provider
 from exp.exp_basic import Exp_Basic
-from utils.tools import EarlyStopping, adjust_learning_rate
-from utils.threshold import calculate_threshold
 from ts_ad_evaluation.evaluator import Evaluator
+from utils.tools import EarlyStopping, adjust_learning_rate
 
 
 class Exp_Forecasting(Exp_Basic):
@@ -31,6 +26,11 @@ class Exp_Forecasting(Exp_Basic):
 
     def _get_data(self, flag):
         return data_provider(self.args, flag)
+
+    def _base_model(self):
+        if isinstance(self.model, nn.DataParallel):
+            return self.model.module
+        return self.model
 
     def _select_optimizer(self):
         decay, no_decay = [], []
@@ -51,34 +51,26 @@ class Exp_Forecasting(Exp_Basic):
             betas=(self.args.adam_beta1, self.args.adam_beta2),
         )
 
-    def _select_criterion(self):
-        return nn.MSELoss()
-
     def _autocast(self):
         if self.args.use_amp and self.device.type == "cuda":
             return torch.autocast(device_type="cuda", dtype=torch.float16)
         return nullcontext()
 
     @torch.no_grad()
-    def vali(self, vali_data, vali_loader, criterion):
+    def vali(self, vali_data, vali_loader):
         self.model.eval()
         total_loss, n_samples = 0.0, 0
-        f_dim = -1 if self.args.features == "MS" else 0
 
-        for batch_x, batch_y, _ in vali_loader:
+        for batch in vali_loader:
+            batch_x, batch_y, _, aux_target = batch
             batch_x = batch_x.float().to(self.device)
             batch_y = batch_y.float().to(self.device)
+            aux_target = aux_target.float().to(self.device)
 
-            dec_inp = batch_x.new_zeros(
-                (batch_x.size(0), self.args.pred_len, self.args.dec_in)
-            )
             with self._autocast():
-                outputs = self.model(batch_x, None, dec_inp, None)
-
-            outputs = outputs[:, -self.args.pred_len :, :].float()
-            target = batch_y[:, -self.args.pred_len :, :]
-
-            loss = criterion(outputs, target)
+                loss = self._base_model().compute_loss(
+                    batch_x, batch_y, aux_target=aux_target
+                )
             total_loss += loss.item() * batch_x.size(0)
             n_samples += batch_x.size(0)
 
@@ -92,34 +84,28 @@ class Exp_Forecasting(Exp_Basic):
         os.makedirs(path, exist_ok=True)
 
         optimizer = self._select_optimizer()
-        criterion = self._select_criterion()
         early_stopping = EarlyStopping(patience=self.args.patience, verbose=True)
         grad_scaler = torch.amp.GradScaler(
             "cuda", enabled=self.args.use_amp and self.device.type == "cuda"
         )
-        f_dim = -1 if self.args.features == "MS" else 0
 
         for epoch in range(self.args.train_epochs):
             self.model.train()
             epoch_start = time.time()
             total_loss, n_samples = 0.0, 0
 
-            for batch_x, batch_y, _ in train_loader:
+            for batch in train_loader:
+                batch_x, batch_y, _, aux_target = batch
                 batch_x = batch_x.float().to(self.device)
                 batch_y = batch_y.float().to(self.device)
+                aux_target = aux_target.float().to(self.device)
 
-                # No historical target observations or calendar time features.
-                dec_inp = batch_x.new_zeros(
-                    (batch_x.size(0), self.args.pred_len, self.args.dec_in)
-                )
                 optimizer.zero_grad(set_to_none=True)
                 with self._autocast():
-                    outputs = self.model(batch_x, None, dec_inp, None)
+                    loss = self._base_model().compute_loss(
+                        batch_x, batch_y, aux_target=aux_target
+                    )
 
-                outputs = outputs[:, -self.args.pred_len :, :].float()
-                target = batch_y[:, -self.args.pred_len :, :]
-
-                loss = criterion(outputs, target)
                 grad_scaler.scale(loss).backward()
                 grad_scaler.step(optimizer)
                 grad_scaler.update()
@@ -128,7 +114,7 @@ class Exp_Forecasting(Exp_Basic):
                 n_samples += batch_x.size(0)
 
             train_loss = total_loss / n_samples
-            val_loss = self.vali(vali_data, vali_loader, criterion)
+            val_loss = self.vali(vali_data, vali_loader)
             print(
                 f"Epoch {epoch + 1}/{self.args.train_epochs} | "
                 f"Train {train_loss:.6f} | Val {val_loss:.6f} | "
@@ -144,71 +130,56 @@ class Exp_Forecasting(Exp_Basic):
         self._load_checkpoint(setting)
         return self.model
 
+    @torch.no_grad()
     def test(self, setting, test=0):
-        # Pointwise labels[seq_len:] require single-step, stride-one forecasting.
-
         if test:
             print("Loading model checkpoint")
             self._load_checkpoint(setting)
 
         result_dir = os.path.join("results", setting)
-        if (
-            not os.path.exists(result_dir)
-            and int(os.environ.get("LOCAL_RANK", "0")) == 0
-        ):
+        if not os.path.exists(result_dir) and int(os.environ.get("LOCAL_RANK", "0")) == 0:
             os.makedirs(result_dir)
 
         _, val_loader = self._get_data("val")
         _, test_loader = self._get_data("test")
+        self.model.eval()
 
         init_scores = []
-        test_labels = []
-        test_scores = []
+        for batch in val_loader:
+            batch_x, batch_y, _, aux_target = batch
+            batch_x = batch_x.float().to(self.device)
+            batch_y = batch_y.float().to(self.device)
+            aux_target = aux_target.float().to(self.device)
 
-        self.model.eval()
-        with torch.no_grad():
-            # collect validation scores
-            for batch_x, batch_y, _ in val_loader:
-                batch_x = batch_x.float().to(self.device)
-                batch_y = batch_y.float().to(self.device)
-
-                dec_inp = batch_x.new_zeros(
-                    (batch_x.size(0), self.args.pred_len, self.args.dec_in)
+            with self._autocast():
+                score = self._base_model().cal_anomaly_score(
+                    batch_x, batch_y, aux_target=aux_target
                 )
-                with self._autocast():
-                    outputs = self.model(batch_x, None, dec_inp, None)
+            init_scores.append(score.float().cpu().numpy())
 
-                outputs = outputs[:, -self.args.pred_len :, :].float()
-                target = batch_y[:, -self.args.pred_len :, :]
-                init_scores.append(torch.abs(outputs - target).mean(dim=-1).cpu().numpy())
+        test_scores, labels = [], []
+        for batch in test_loader:
+            batch_x, batch_y, batch_labels, aux_target = batch
+            batch_x = batch_x.float().to(self.device)
+            batch_y = batch_y.float().to(self.device)
+            aux_target = aux_target.float().to(self.device)
 
-            # collect test scores
-            for batch_x, batch_y, label in test_loader:
-                batch_x = batch_x.float().to(self.device)
-                batch_y = batch_y.float().to(self.device)
-
-                dec_inp = batch_x.new_zeros(
-                    (batch_x.size(0), self.args.pred_len, self.args.dec_in)
+            with self._autocast():
+                score = self._base_model().cal_anomaly_score(
+                    batch_x, batch_y, aux_target=aux_target
                 )
-                with self._autocast():
-                    outputs = self.model(batch_x, None, dec_inp, None)
-
-                outputs = outputs[:, -self.args.pred_len :, :].float()
-                target = batch_y[:, -self.args.pred_len :, :]
-                test_scores.append(torch.abs(outputs - target).mean(dim=-1).cpu().numpy())
-                test_labels.append(label.cpu().numpy())
-
-        init_scores = np.concatenate(init_scores, axis=0)
-        test_scores = np.concatenate(test_scores, axis=0)
-        gt = np.concatenate(test_labels, axis=0)
+            test_scores.append(score.float().cpu().numpy())
+            labels.append(batch_labels.cpu().numpy())
 
         evaluator = Evaluator(
-            init_scores, gt, test_scores, save_path=result_dir, args=self.args
+            np.concatenate(init_scores, axis=0),
+            np.concatenate(labels, axis=0),
+            np.concatenate(test_scores, axis=0),
+            save_path=result_dir,
+            args=self.args,
         )
         evaluator.evaluate(
             metrics=self.args.metric,
             thres_method=self.args.thres_method,
             smooth_method=self.args.smooth_method,
         )
-        
-        return 

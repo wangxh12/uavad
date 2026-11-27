@@ -7,6 +7,7 @@ reads cross-variable context from the remaining sensor histories.
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from models.base.forecasting import ForecastingModel
 
 
 class STARBlock(nn.Module):
@@ -57,7 +58,7 @@ class STARBlock(nn.Module):
         return x
 
 
-class Model(nn.Module):
+class Model(ForecastingModel, nn.Module):
     """Forecast one target from the history of non-target variables.
 
     Input:  [batch, seq_len, enc_in]

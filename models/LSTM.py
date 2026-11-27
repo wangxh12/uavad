@@ -1,7 +1,8 @@
 from torch import nn
+from models.base.forecasting import ForecastingModel
 
 
-class Model(nn.Module):
+class Model(ForecastingModel, nn.Module):
     def __init__(self, configs):
         super().__init__()
 

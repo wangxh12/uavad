@@ -15,6 +15,7 @@ Extension for UAV / target-excluded-from-X forecasting:
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from models.base.forecasting import ForecastingModel
 
 
 class FFN(nn.Module):
@@ -59,7 +60,7 @@ class CrossCNN(nn.Module):
         return x + self.dropout(self.crosscnn(padded))
 
 
-class Model(nn.Module):
+class Model(ForecastingModel, nn.Module):
     """TimeCNN forecaster compatible with TSLib and simplified forecasting Exps.
 
     Input:  x_enc of shape [B, seq_len, enc_in].

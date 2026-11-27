@@ -27,7 +27,7 @@ python -u run.py \
     --thres_method sigma \
     --thres_args 1.0 \
 	--smooth_method ewma \
-	--smooth_args 0.05 \
+	--smooth_args 0.1 \
     --gpu 0 \
     --seed 2024 \
     --itr 1

@@ -13,6 +13,7 @@ import math
 
 import torch
 from torch import nn
+from models.base.forecasting import ForecastingModel
 
 
 class _TemporalGating(nn.Module):
@@ -63,7 +64,7 @@ class _WaveletAttention(nn.Module):
         return coefficients_input, weights
 
 
-class Model(nn.Module):
+class Model(ForecastingModel, nn.Module):
     """TSLib-compatible WTFTP single-step forecasting model.
 
     Required args: seq_len=9, pred_len=1, enc_in=input channels, c_out=target channels.

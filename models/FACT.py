@@ -17,6 +17,7 @@ import math
 
 import torch
 import torch.nn as nn
+from models.base.forecasting import ForecastingModel
 
 
 class Inception2d(nn.Module):
@@ -113,7 +114,7 @@ def _parse_dilation(value):
     return values
 
 
-class Model(nn.Module):
+class Model(ForecastingModel, nn.Module):
     """TSLib-style FACT model for a target absent from x_enc."""
 
     def __init__(self, configs):

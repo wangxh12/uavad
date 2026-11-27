@@ -30,7 +30,6 @@ class ALFAForecast(Dataset):
         self.features = features
         self.target = target
         self.stride = stride
-        self.args = args
         self.root_path = root_path
 
         if scaler == "standard":
@@ -90,8 +89,8 @@ class ALFAForecast(Dataset):
         seq_x = self.data_x[s_begin:s_end]
         seq_y = self.data_y[r_begin:r_end]
         seq_label = self.data_label[s_end:r_end]
-
-        return seq_x, seq_y, seq_label
+        next_sensors = self.data_x[s_end:r_end]
+        return seq_x, seq_y, seq_label, next_sensors
 
     def __len__(self):
         return max(
@@ -302,8 +301,8 @@ class ALFASegForecast(Dataset):
         seq_x = data[s_begin:s_end, :-1]
         seq_y = data[s_end:r_end, -1:]
         seq_label = labels[s_end:r_end]
-
-        return seq_x, seq_y, seq_label
+        next_sensors = data[s_end:r_end, :-1]
+        return seq_x, seq_y, seq_label, next_sensors
 
     def __len__(self):
         return int(self.cumulative_sizes[-1])

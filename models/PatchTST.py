@@ -3,6 +3,7 @@ from torch import nn
 from layers.Transformer_EncDec import Encoder, EncoderLayer
 from layers.SelfAttention_Family import FullAttention, AttentionLayer
 from layers.Embed import PatchEmbedding
+from models.base.forecasting import ForecastingModel
 
 class Transpose(nn.Module):
     def __init__(self, *dims, contiguous=False): 
@@ -28,7 +29,7 @@ class FlattenHead(nn.Module):
         return x
 
 
-class Model(nn.Module):
+class Model(ForecastingModel, nn.Module):
     """
     Paper link: https://arxiv.org/pdf/2211.14730.pdf
     """
