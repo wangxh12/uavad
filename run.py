@@ -64,6 +64,14 @@ def get_args(argv=None):
     parser.add_argument("--patch_len", type=int, default=16)
     parser.add_argument("--stride", type=int, default=8)
 
+    # TargetLagMixer
+    parser.add_argument(
+        "--tlm_readout", choices=["shared", "fixed", "adaptive"], default="adaptive",
+        help="Shared, per-variable fixed, or window-adaptive lag weights for TargetLagMixer",
+    )
+    parser.add_argument("--tlm_anchor_len", type=int, default=0, help="Recent input steps in the optional joint-sensor anchor (0 disables it)")
+    parser.add_argument("--tlm_recent_query", action="store_true", help="Condition adaptive lag weights on the recent joint-sensor anchor")
+
     # Optimization
     parser.add_argument('--max_iters', type=int, default=100000, help='for DADA')
     parser.add_argument("--percentage", type=float, default=1, help="the percentage(*100) of train data")

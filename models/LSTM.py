@@ -24,10 +24,10 @@ class Model(ForecastingModel, nn.Module):
             configs.pred_len * configs.c_out,
         )
 
-    def forward(self, x_enc, x_mark_enc=None, x_dec=None, x_mark_dec=None):
-
+    def encode(self, x_enc):
         _, (hidden, _) = self.encoder(x_enc)
+        return hidden[-1]
 
-        output = self.projection(self.dropout(hidden[-1]))
-
+    def forward(self, x_enc, x_mark_enc=None, x_dec=None, x_mark_dec=None):
+        output = self.projection(self.dropout(self.encode(x_enc)))
         return output.reshape(x_enc.size(0), self.pred_len, self.c_out)

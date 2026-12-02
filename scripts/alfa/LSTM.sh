@@ -30,4 +30,5 @@ python -u run.py \
 	--smooth_args 0.1 \
     --gpu 0 \
     --seed 2024 \
-    --itr 1
+    --itr 1 \
+    "$@"
